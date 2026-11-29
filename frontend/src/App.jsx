@@ -7,35 +7,78 @@ import Leitner from './pages/Leitner.jsx'
 import Learn from './pages/Learn.jsx'
 import Lesson from './pages/Lesson.jsx'
 
-const Soon = ({ t }) => <div className="card center"><h2>{t}</h2><p className="muted">به‌زودی…</p></div>
+const Soon = ({ t, icon }) => (
+  <div className="card center" style={{ padding: 56 }}>
+    <div style={{ fontSize: 44 }}>{icon}</div>
+    <h2 style={{ marginTop: 10 }}>{t}</h2>
+    <p className="muted">این بخش در نسخه‌ی بعدی فعال می‌شود.</p>
+  </div>
+)
+
+const NAV = [
+  { to: '/test', icon: '📝', label: 'آزمون', en: 'Test' },
+  { to: '/practice', icon: '🧠', label: 'تمرین', en: 'Practice' },
+  { to: '/library', icon: '📚', label: 'کتابخانه', en: 'Library' },
+]
 
 function Shell() {
   const [user, setUser] = useState(null)
   const nav = useNavigate()
   useEffect(() => { api('/auth/me').then(setUser).catch(() => {}) }, [])
   const logout = () => { setToken(null); nav('/login') }
+  const initials = (user?.name || '?').trim().slice(0, 2).toUpperCase()
+
   return (
     <div className="shell">
       <aside className="side">
-        <div className="brand">🇩🇪 German AI LMS</div>
-        <NavLink to="/test">📝 آزمون (Test)</NavLink>
-        <NavLink to="/practice">🧠 تمرین (Practice)</NavLink>
-        <NavLink to="/library">📚 کتابخانه (Library)</NavLink>
-        <div className="spacer" />
-        {user && <div className="user">👤 {user.name}<br />🔥 {user.streak} روز پیاپی</div>}
-        <button className="ghost" onClick={logout}>خروج</button>
+        <div className="brand">
+          <span className="logo">DE</span>
+          <div>
+            <b>Deutsch AI</b>
+            <small>Learning Platform</small>
+          </div>
+        </div>
+
+        <div className="navlabel">منوی اصلی</div>
+        {NAV.map((n) => (
+          <NavLink key={n.to} to={n.to}>
+            <span className="ic">{n.icon}</span>
+            <span className="grow">{n.label} <span className="muted">({n.en})</span></span>
+          </NavLink>
+        ))}
+
+        <div className="navlabel">تمرین</div>
+        <NavLink to="/practice/leitner"><span className="ic">🗃️</span><span className="grow">فلش‌کارت لایتنر</span></NavLink>
+        <NavLink to="/practice/learn"><span className="ic">🎧</span><span className="grow">درس‌های صوتی</span></NavLink>
+
+        <div className="usercard">
+          <div className="avatar">{initials}</div>
+          <div className="grow">
+            <div className="nm">{user?.name || 'کاربر'}</div>
+            <div className="subt">🔥 {user?.streak ?? 0} روز پیاپی</div>
+          </div>
+          <button className="ghost" title="خروج" onClick={logout}>⏻</button>
+        </div>
       </aside>
-      <main className="main">
-        <Routes>
-          <Route path="test" element={<Soon t="آزمون" />} />
-          <Route path="library" element={<Soon t="کتابخانه" />} />
-          <Route path="practice" element={<Practice />} />
-          <Route path="practice/leitner" element={<Leitner />} />
-          <Route path="practice/learn" element={<Learn />} />
-          <Route path="practice/learn/lesson" element={<Lesson />} />
-          <Route path="*" element={<Navigate to="/practice" />} />
-        </Routes>
-      </main>
+
+      <div className="grow" style={{ minWidth: 0 }}>
+        <nav className="mobilebar">
+          {NAV.map((n) => <NavLink key={n.to} to={n.to}>{n.icon} {n.label}</NavLink>)}
+          <NavLink to="/practice/leitner">🗃️ لایتنر</NavLink>
+          <NavLink to="/practice/learn">🎧 درس‌ها</NavLink>
+        </nav>
+        <main className="main">
+          <Routes>
+            <Route path="test" element={<Soon t="آزمون" icon="📝" />} />
+            <Route path="library" element={<Soon t="کتابخانه" icon="📚" />} />
+            <Route path="practice" element={<Practice />} />
+            <Route path="practice/leitner" element={<Leitner />} />
+            <Route path="practice/learn" element={<Learn />} />
+            <Route path="practice/learn/lesson" element={<Lesson />} />
+            <Route path="*" element={<Navigate to="/practice" />} />
+          </Routes>
+        </main>
+      </div>
     </div>
   )
 }

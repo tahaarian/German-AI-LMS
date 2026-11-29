@@ -37,23 +37,69 @@ def lesson_dirs():
     return out
 
 
+def page_no(name: str):
+    """Page number from a file name: leading digits ("03-dialog.pdf" -> 3)."""
+    m = re.match(r"^(\d+)", name)
+    return int(m.group(1)) if m else None
+
+
+def clean_title(stem: str) -> str:
+    """Drop the leading page number and separators: "03-dialog" -> "dialog"."""
+    t = re.sub(r"^\d+[\s._-]*", "", stem).replace("_", " ").strip()
+    return t or stem
+
+
+def load_meta(folder: Path) -> dict:
+    f = folder / "lesson.json"
+    if not f.is_file():
+        return {}
+    try:
+        import json
+        return json.loads(f.read_text("utf-8"))
+    except Exception:
+        return {}
+
+
 def build_steps(folder: Path):
+    """Split a lesson folder into pages.
+
+    A page is one audio file plus every document sharing its leading number,
+    e.g. 01.mp3 + 01.pdf + 01-transkript.pdf => page 1.
+    Files without a number fall back to their own name as the group key.
+    """
     files = sorted((f for f in folder.iterdir() if f.is_file() and kind(f)), key=natural)
-    audios = [f for f in files if kind(f) == "audio"]
-    docs = [f for f in files if kind(f) == "doc"]
+    meta = load_meta(folder)
+    titled = {int(p["n"]): p for p in meta.get("pages", []) if "n" in p}
+
     rel = lambda f: str(f.relative_to(settings.learn_path)).replace("\\", "/")
     dinfo = lambda f: {"path": rel(f), "name": f.name, "type": f.suffix.lower().lstrip(".")}
-    steps, used = [], set()
-    for a in audios:
-        d = next((x for x in docs if x.stem.lower() == a.stem.lower()), None)
-        if d is None and len(docs) == 1 or (d is None and len(audios) == 1 and docs):
-            d = docs[0]
-        if d:
-            used.add(d)
-        steps.append({"title": a.stem, "audio": rel(a), "doc": dinfo(d) if d else None})
-    for d in docs:  # documents without audio become their own steps
-        if d not in used and not (audios and len(docs) == 1):
-            steps.append({"title": d.stem, "audio": None, "doc": dinfo(d)})
+
+    groups: dict[str, dict] = {}
+    for f in files:
+        n = page_no(f.name)
+        key = str(n) if n is not None else f.stem.lower()
+        g = groups.setdefault(key, {"n": n, "audio": None, "docs": []})
+        if kind(f) == "audio" and g["audio"] is None:
+            g["audio"] = f
+        elif kind(f) == "doc":
+            g["docs"].append(f)
+
+    # a lone document with no audio page of its own is still a page
+    order = lambda kv: (kv[1]["n"] if kv[1]["n"] is not None else 10 ** 9, kv[0])
+    steps = []
+    for _, g in sorted(groups.items(), key=order):
+        docs = sorted(g["docs"], key=natural)
+        info = titled.get(g["n"], {})
+        audio = g["audio"]
+        base = audio.stem if audio else (docs[0].stem if docs else "")
+        steps.append({
+            "n": g["n"] if g["n"] is not None else len(steps) + 1,
+            "title": info.get("title") or clean_title(base),
+            "subtitle": info.get("subtitle") or "",
+            "audio": rel(audio) if audio else None,
+            "docs": [dinfo(d) for d in docs],
+            "doc": dinfo(docs[0]) if docs else None,
+        })
     return steps
 
 
@@ -66,9 +112,14 @@ def courses(u: User = Depends(current_user), s: Session = Depends(get_session)):
         for l in lessons:
             key = f"{c.name}/{l.name}" if l != c else c.name
             p = prog.get(key)
-            items.append({"key": key, "title": l.name, "steps": len(build_steps(l)),
-                          "step": p.step if p else 0, "completed": bool(p and p.completed)})
-        res.append({"name": c.name, "lessons": items,
+            steps = build_steps(l)
+            meta = load_meta(l) if l != c else {}
+            items.append({"key": key, "title": meta.get("title") or l.name,
+                          "steps": len(steps), "step": p.step if p else 0,
+                          "completed": bool(p and p.completed),
+                          "audio": sum(1 for x in steps if x["audio"]),
+                          "docs": sum(len(x["docs"]) for x in steps)})
+        res.append({"name": c.name, "title": load_meta(c).get("title") or c.name, "lessons": items,
                     "done": sum(i["completed"] for i in items)})
     return res
 
@@ -97,7 +148,9 @@ def get_prog(u, key, s) -> LessonProgress:
 def lesson(key: str, u: User = Depends(current_user), s: Session = Depends(get_session)):
     l = find_lesson(key)
     p = get_prog(u, key, s)
-    return {"key": key, "title": l.name, "steps": build_steps(l), "step": p.step,
+    meta = load_meta(l)
+    return {"key": key, "title": meta.get("title") or l.name, "course": l.parent.name if l.parent != settings.learn_path else "",
+            "description": meta.get("description", ""), "steps": build_steps(l), "step": p.step,
             "completed": p.completed, "notes": p.notes, "drawing": p.drawing}
 
 
