@@ -1,0 +1,243 @@
+from datetime import date, timedelta, datetime, timezone
+from io import BytesIO
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
+from fastapi.responses import Response
+from pydantic import BaseModel
+from sqlalchemy import func, or_
+from sqlmodel import Session, select
+from openpyxl import Workbook
+from ..auth import current_user
+from ..db import get_session
+from ..importer import parse_file
+from ..models import Box, Card, User
+from .auth_router import touch_streak
+
+router = APIRouter()
+# Box levels 1..5 -> days until next review (matches Testinno: 1,2,4,8,16)
+INTERVALS = {1: 1, 2: 2, 3: 4, 4: 8, 5: 16}
+TAGS = {"", "red", "orange", "yellow", "green", "blue", "purple"}
+MAX_IMPORT = 5000
+
+
+class BoxIn(BaseModel):
+    name: str
+
+
+class CardIn(BaseModel):
+    word: str
+    meaning: str = ""
+    note: str = ""
+
+
+class CardPatch(BaseModel):
+    word: Optional[str] = None
+    meaning: Optional[str] = None
+    note: Optional[str] = None
+    user_note: Optional[str] = None
+    tag: Optional[str] = None
+
+
+class AnswerIn(BaseModel):
+    known: bool
+
+
+def own_box(bid: int, u: User, s: Session) -> Box:
+    b = s.get(Box, bid)
+    if not b or b.user_id != u.id:
+        raise HTTPException(404, "جعبه پیدا نشد")
+    return b
+
+
+def own_card(cid: int, u: User, s: Session) -> Card:
+    c = s.get(Card, cid)
+    if not c or c.user_id != u.id:
+        raise HTTPException(404, "کارت پیدا نشد")
+    return c
+
+
+def box_stats(b: Box, s: Session):
+    today = date.today()
+    rows = s.exec(select(Card.level, func.count(), func.sum(Card.due <= today))
+                  .where(Card.box_id == b.id).group_by(Card.level)).all()
+    levels = {i: {"count": 0, "due": 0} for i in range(1, 6)}
+    for lv, n, d in rows:
+        levels[lv] = {"count": n, "due": int(d or 0)}
+    return {"id": b.id, "name": b.name, "total": sum(v["count"] for v in levels.values()),
+            "due": sum(v["due"] for v in levels.values()), "levels": levels}
+
+
+@router.get("/boxes")
+def list_boxes(u: User = Depends(current_user), s: Session = Depends(get_session)):
+    return [box_stats(b, s) for b in s.exec(select(Box).where(Box.user_id == u.id).order_by(Box.id))]
+
+
+@router.post("/boxes")
+def create_box(d: BoxIn, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    if not d.name.strip():
+        raise HTTPException(400, "نام جعبه لازم است")
+    b = Box(user_id=u.id, name=d.name.strip()); s.add(b); s.commit(); s.refresh(b)
+    return box_stats(b, s)
+
+
+@router.patch("/boxes/{bid}")
+def rename_box(bid: int, d: BoxIn, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    b = own_box(bid, u, s); b.name = d.name.strip() or b.name; s.add(b); s.commit()
+    return box_stats(b, s)
+
+
+@router.delete("/boxes/{bid}")
+def delete_box(bid: int, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    b = own_box(bid, u, s)
+    for c in s.exec(select(Card).where(Card.box_id == bid)):
+        s.delete(c)
+    s.delete(b); s.commit()
+    return {"ok": True}
+
+
+def _add(s, u, bid, word, meaning, note) -> bool:
+    word = word.strip()
+    if not word:
+        return False
+    exists = s.exec(select(Card.id).where(Card.box_id == bid, func.lower(Card.word) == word.lower())).first()
+    if exists:
+        return False
+    s.add(Card(box_id=bid, user_id=u.id, word=word, meaning=meaning.strip(), note=note.strip()))
+    return True
+
+
+@router.post("/boxes/{bid}/cards")
+def add_card(bid: int, d: CardIn, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    own_box(bid, u, s)
+    if not _add(s, u, bid, d.word, d.meaning, d.note):
+        raise HTTPException(400, "لغت خالی است یا قبلاً در این جعبه وجود دارد")
+    s.commit()
+    return {"ok": True}
+
+
+@router.post("/boxes/{bid}/import")
+async def import_cards(bid: int, file: UploadFile = File(...), u: User = Depends(current_user),
+                       s: Session = Depends(get_session)):
+    own_box(bid, u, s)
+    try:
+        rows = parse_file(file.filename or "", await file.read())
+    except Exception as e:
+        raise HTTPException(400, f"فایل قابل خواندن نیست: {e}")
+    if not rows:
+        raise HTTPException(400, "هیچ لغتی در فایل پیدا نشد (ستون word الزامی است)")
+    if len(rows) > MAX_IMPORT:
+        raise HTTPException(400, f"حداکثر {MAX_IMPORT} لغت در هر ایمپورت")
+    added = 0
+    for r in rows:
+        added += _add(s, u, bid, r["word"], r["meaning"], r["note"])
+        s.flush()
+    s.commit()
+    return {"added": added, "skipped": len(rows) - added}
+
+
+@router.get("/sample.{ext}")
+def sample(ext: str):
+    data = [["word", "meaning", "note"],
+            ["der Tisch", "میز", "Der Tisch ist groß."],
+            ["lernen", "یاد گرفتن", "ich lerne, du lernst"]]
+    if ext == "xlsx":
+        wb = Workbook(); ws = wb.active
+        for r in data: ws.append(r)
+        bio = BytesIO(); wb.save(bio)
+        return Response(bio.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": "attachment; filename=sample.xlsx"})
+    sep = "," if ext == "csv" else "\t"
+    return Response("\n".join(sep.join(r) for r in data), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename=sample.{ext}"})
+
+
+@router.get("/boxes/{bid}/cards")
+def list_cards(bid: int, q: str = "", tag: str = "", level: int = 0, limit: int = 100, offset: int = 0,
+               u: User = Depends(current_user), s: Session = Depends(get_session)):
+    own_box(bid, u, s)
+    st = select(Card).where(Card.box_id == bid)
+    if q:
+        like = f"%{q.strip().lower()}%"
+        st = st.where(or_(func.lower(Card.word).like(like), func.lower(Card.meaning).like(like),
+                          func.lower(Card.note).like(like), func.lower(Card.user_note).like(like)))
+    if tag:
+        st = st.where(Card.tag == tag)
+    if level:
+        st = st.where(Card.level == level)
+    total = s.exec(select(func.count()).select_from(st.subquery())).one()
+    items = s.exec(st.order_by(Card.id.desc()).offset(offset).limit(limit)).all()
+    return {"total": total, "items": items}
+
+
+@router.get("/search")
+def search_all(q: str, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    like = f"%{q.strip().lower()}%"
+    return s.exec(select(Card).where(Card.user_id == u.id, or_(
+        func.lower(Card.word).like(like), func.lower(Card.meaning).like(like),
+        func.lower(Card.note).like(like))).limit(50)).all()
+
+
+@router.patch("/cards/{cid}")
+def edit_card(cid: int, d: CardPatch, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    c = own_card(cid, u, s)
+    data = d.model_dump(exclude_none=True)
+    if "tag" in data and data["tag"] not in TAGS:
+        raise HTTPException(400, "تگ نامعتبر")
+    if "word" in data and not data["word"].strip():
+        raise HTTPException(400, "لغت نمی‌تواند خالی باشد")
+    for k, v in data.items():
+        setattr(c, k, v)
+    s.add(c); s.commit(); s.refresh(c)
+    return c
+
+
+@router.delete("/cards/{cid}")
+def delete_card(cid: int, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    s.delete(own_card(cid, u, s)); s.commit()
+    return {"ok": True}
+
+
+@router.get("/boxes/{bid}/review")
+def review_queue(bid: int, mode: str = Query("due", pattern="^(due|all|tag|level|notes)$"),
+                 tag: str = "", level: int = 0, limit: int = 200,
+                 u: User = Depends(current_user), s: Session = Depends(get_session)):
+    """mode=due: scheduled cards only (affects schedule). Other modes are free practice (schedule untouched)."""
+    own_box(bid, u, s)
+    st = select(Card).where(Card.box_id == bid)
+    if mode == "due":
+        st = st.where(Card.due <= date.today())
+    elif mode == "tag":
+        st = st.where(Card.tag == tag)
+    elif mode == "level":
+        st = st.where(Card.level == level)
+    elif mode == "notes":
+        st = st.where(Card.user_note != "")
+    cards = s.exec(st.order_by(Card.level, Card.due, Card.id).limit(limit)).all()
+    return {"scheduled": mode == "due", "cards": cards}
+
+
+@router.post("/cards/{cid}/answer")
+def answer(cid: int, d: AnswerIn, scheduled: bool = True, u: User = Depends(current_user),
+           s: Session = Depends(get_session)):
+    """Strict Leitner:
+    - unknown: back to box 1, due today (client re-queues it until answered 'known').
+    - known: promote one box, UNLESS the card was missed earlier today -> no promotion, due tomorrow.
+    - known on a card not yet due never promotes (free practice).
+    """
+    c = own_card(cid, u, s)
+    today = date.today()
+    if scheduled and c.due <= today:
+        c.reviews += 1
+        c.last_reviewed = datetime.now(timezone.utc)
+        if d.known:
+            if c.lapsed_on == today:
+                c.level, c.due = 1, today + timedelta(days=1)
+            else:
+                c.level = min(5, c.level + 1)
+                c.due = today + timedelta(days=INTERVALS[c.level])
+        else:
+            c.level, c.due, c.lapsed_on = 1, today, today
+            c.lapses += 1
+        s.add(c); s.commit(); s.refresh(c)
+    touch_streak(u, s)
+    return c
