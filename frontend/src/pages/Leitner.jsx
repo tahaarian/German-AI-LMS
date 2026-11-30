@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { api } from '../api.js'
 import Review from '../components/Review.jsx'
+import Quiz from '../components/Quiz.jsx'
 
 export const TAGS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple']
 const LV_DAYS = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 16 }
@@ -20,7 +21,7 @@ export default function Leitner() {
   }, [])
   const loadCards = useCallback(async () => {
     if (!cur) return setCards({ total: 0, items: [] })
-    const p = new URLSearchParams({ q, tag, level, limit: 200 })
+    const p = new URLSearchParams({ q, tag, level, limit: 1000 })
     setCards(await api(`/leitner/boxes/${cur}/cards?${p}`))
   }, [cur, q, tag, level])
   useEffect(() => { loadBoxes() }, [loadBoxes])
@@ -52,6 +53,7 @@ export default function Leitner() {
   const patch = (c, d) => run(async () => { await api(`/leitner/cards/${c.id}`, { method: 'PATCH', body: d }); loadCards() })
   const del = (c) => run(async () => { if (confirm('حذف شود؟')) { await api(`/leitner/cards/${c.id}`, { method: 'DELETE' }); refresh() } })
 
+  if (review?.mode === 'quiz') return <Quiz boxId={cur} onClose={() => { setReview(null); refresh() }} />
   if (review) return <Review boxId={cur} {...review} onClose={() => { setReview(null); refresh() }} />
 
   return (
@@ -63,6 +65,7 @@ export default function Leitner() {
             {b.name} <span className="badge">{b.total}</span>{b.due > 0 && <span className="badge red">{b.due}</span>}
           </button>))}
         <button className="chip" onClick={newBox}>＋ جعبه جدید</button>
+        
       </div>
       {msg && <div className="note">{msg}</div>}
       {!box && <div className="card center">یک جعبه بسازید تا شروع کنید.</div>}
@@ -77,6 +80,7 @@ export default function Leitner() {
           </div>
           <div className="row wrap">
             <button className="primary" disabled={!box.due} onClick={() => setReview({ mode: 'due' })}>▶ مرور امروز ({box.due})</button>
+            <button onClick={() => setReview({ mode: 'quiz' })} disabled={box.total < 4}>🎯 آزمون ۴گزینه‌ای</button>
             <button onClick={() => setReview({ mode: 'all' })} disabled={!box.total}>مرور آزاد همه</button>
             <button onClick={() => setReview({ mode: 'notes' })}>مرور یادداشت‌ها</button>
             <span className="muted">مرور با رنگ:</span>
@@ -110,10 +114,12 @@ export default function Leitner() {
             <span className="muted">{cards.total} نتیجه</span>
           </div>
           <table>
-            <thead><tr><th>Wort</th><th>معنی</th><th>یادداشت</th><th>جعبه</th><th>رنگ</th><th></th></tr></thead>
+            <thead><tr><th>کلمه آلمانی</th><th>آرتیکل</th><th>معنی فارسی</th><th>تلفظ فارسی</th><th>یادداشت</th><th>جعبه</th><th>رنگ</th><th></th></tr></thead>
             <tbody>{cards.items.map((c) => (
+              c.kind === 'header' ? <tr key={c.id} className="sechead"><td colSpan={8}>{c.meaning}</td></tr> :
               <tr key={c.id}>
-                <td dir="ltr"><b>{c.word}</b></td><td>{c.meaning}</td>
+                <td dir="ltr"><b>{c.word}</b>{c.example && <div className="muted" dir="ltr">{c.example}<br />{c.example_fa}</div>}</td>
+                <td dir="ltr">{c.article || '–'}</td><td>{c.meaning}</td><td>{c.pron}</td>
                 <td className="muted">{c.note}{c.user_note && <div>📝 {c.user_note}</div>}</td>
                 <td>{c.level}</td>
                 <td><select value={c.tag} onChange={(e) => patch(c, { tag: e.target.value })}>

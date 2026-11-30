@@ -1,3 +1,6 @@
+import json
+import random
+from pathlib import Path
 from datetime import date, timedelta, datetime, timezone
 from io import BytesIO
 from typing import Optional
@@ -28,12 +31,20 @@ class CardIn(BaseModel):
     word: str
     meaning: str = ""
     note: str = ""
+    article: str = ""
+    pron: str = ""
+    example: str = ""
+    example_fa: str = ""
 
 
 class CardPatch(BaseModel):
     word: Optional[str] = None
     meaning: Optional[str] = None
     note: Optional[str] = None
+    article: Optional[str] = None
+    pron: Optional[str] = None
+    example: Optional[str] = None
+    example_fa: Optional[str] = None
     user_note: Optional[str] = None
     tag: Optional[str] = None
 
@@ -59,7 +70,7 @@ def own_card(cid: int, u: User, s: Session) -> Card:
 def box_stats(b: Box, s: Session):
     today = date.today()
     rows = s.exec(select(Card.level, func.count(), func.sum(Card.due <= today))
-                  .where(Card.box_id == b.id).group_by(Card.level)).all()
+                  .where(Card.box_id == b.id, Card.kind == "word").group_by(Card.level)).all()
     levels = {i: {"count": 0, "due": 0} for i in range(1, 6)}
     for lv, n, d in rows:
         levels[lv] = {"count": n, "due": int(d or 0)}
@@ -69,6 +80,10 @@ def box_stats(b: Box, s: Session):
 
 @router.get("/boxes")
 def list_boxes(u: User = Depends(current_user), s: Session = Depends(get_session)):
+    have = {b.name for b in s.exec(select(Box).where(Box.user_id == u.id))}
+    for lv in DECKS:  # auto-provision A1/A2 boxes for any user missing them
+        if DECKS[lv][0] not in have:
+            make_deck_box(s, u, lv)
     return [box_stats(b, s) for b in s.exec(select(Box).where(Box.user_id == u.id).order_by(Box.id))]
 
 
@@ -95,21 +110,97 @@ def delete_box(bid: int, u: User = Depends(current_user), s: Session = Depends(g
     return {"ok": True}
 
 
-def _add(s, u, bid, word, meaning, note) -> bool:
+def _add(s, u, bid, word, meaning="", note="", **x) -> bool:
     word = word.strip()
     if not word:
         return False
+    kind = x.pop("type", "word")
+    last = s.exec(select(func.max(Card.pos)).where(Card.box_id == bid)).one() or 0
+    if kind == "header":  # topic divider: unique placeholder word, title in meaning
+        s.add(Card(box_id=bid, user_id=u.id, word=f"#{last + 1}", meaning=word, kind="header", pos=last + 1))
+        return True
     exists = s.exec(select(Card.id).where(Card.box_id == bid, func.lower(Card.word) == word.lower())).first()
     if exists:
         return False
-    s.add(Card(box_id=bid, user_id=u.id, word=word, meaning=meaning.strip(), note=note.strip()))
+    art = x.get("article", "").strip().lower()
+    s.add(Card(box_id=bid, user_id=u.id, word=word, meaning=meaning.strip(), note=note.strip(), pos=last + 1,
+               article=art, pron=x.get("pron", "").strip(), example=x.get("example", "").strip(),
+               example_fa=x.get("example_fa", "").strip()))
     return True
+
+
+DATA = Path(__file__).resolve().parent.parent / "data"
+DECKS = {"a1": ("A1 – لغات پایه (دهخدا)", DATA / "a1_vocab.json"),
+         "a2": ("A2 – لغات سطح ۲ (دهخدا)", DATA / "a2_vocab.json")}
+A1_FILE = DECKS["a1"][1]
+
+
+def seed_deck(s, u, bid, level="a1") -> int:
+    n = 0
+    for r in json.loads(DECKS[level][1].read_text(encoding="utf-8")):
+        n += _add(s, u, bid, r["word"], r.get("meaning", ""), r.get("note", ""), **{k: r.get(k, "") for k in
+                  ("type", "article", "pron", "example", "example_fa")})
+        s.flush()
+    return n
+
+
+seed_a1 = lambda s, u, bid: seed_deck(s, u, bid, "a1")
+
+
+def make_deck_box(s, u, level):
+    b = Box(user_id=u.id, name=DECKS[level][0]); s.add(b); s.commit(); s.refresh(b)
+    seed_deck(s, u, b.id, level); s.commit()
+    return b
+
+
+def ensure_default_box(s, u):
+    """Called at registration: every new user gets the A1 and A2 decks."""
+    for lv in DECKS:
+        make_deck_box(s, u, lv)
+
+
+@router.post("/decks/{level}")
+def add_deck(level: str, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    if level not in DECKS:
+        raise HTTPException(404, "سطح نامعتبر")
+    return box_stats(make_deck_box(s, u, level), s)
+
+
+@router.post("/boxes/{bid}/import-a1")
+def import_a1(bid: int, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    own_box(bid, u, s)
+    n = seed_a1(s, u, bid); s.commit()
+    return {"added": n}
+
+
+@router.get("/boxes/{bid}/quiz")
+def quiz(bid: int, n: int = 10, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    """Random 4-option multiple-choice: German word -> Persian meaning. Practice only."""
+    own_box(bid, u, s)
+    cards = s.exec(select(Card).where(Card.box_id == bid, Card.kind == "word", Card.meaning != "")).all()
+    if len(cards) < 4:
+        raise HTTPException(400, "برای آزمون حداقل ۴ لغت با معنی لازم است")
+    out = []
+    for c in random.sample(cards, min(max(n, 1), 50, len(cards))):
+        pool = list({x.meaning for x in cards if x.meaning != c.meaning})
+        opts = random.sample(pool, 3) + [c.meaning]
+        random.shuffle(opts)
+        out.append({"card": c, "options": opts, "answer": opts.index(c.meaning)})
+    return out
+
+
+@router.get("/a1.xlsx")
+def a1_xlsx():
+    return Response(A1_FILE.with_suffix(".xlsx").read_bytes(),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": "attachment; filename=a1_vocab.xlsx"})
 
 
 @router.post("/boxes/{bid}/cards")
 def add_card(bid: int, d: CardIn, u: User = Depends(current_user), s: Session = Depends(get_session)):
     own_box(bid, u, s)
-    if not _add(s, u, bid, d.word, d.meaning, d.note):
+    if not _add(s, u, bid, d.word, d.meaning, d.note, article=d.article, pron=d.pron,
+                example=d.example, example_fa=d.example_fa):
         raise HTTPException(400, "لغت خالی است یا قبلاً در این جعبه وجود دارد")
     s.commit()
     return {"ok": True}
@@ -129,7 +220,8 @@ async def import_cards(bid: int, file: UploadFile = File(...), u: User = Depends
         raise HTTPException(400, f"حداکثر {MAX_IMPORT} لغت در هر ایمپورت")
     added = 0
     for r in rows:
-        added += _add(s, u, bid, r["word"], r["meaning"], r["note"])
+        added += _add(s, u, bid, r["word"], r["meaning"], r["note"],
+                      **{k: r.get(k, "") for k in ("type", "article", "pron", "example", "example_fa")})
         s.flush()
     s.commit()
     return {"added": added, "skipped": len(rows) - added}
@@ -164,15 +256,17 @@ def list_cards(bid: int, q: str = "", tag: str = "", level: int = 0, limit: int 
         st = st.where(Card.tag == tag)
     if level:
         st = st.where(Card.level == level)
+    if q or tag or level:
+        st = st.where(Card.kind == "word")
     total = s.exec(select(func.count()).select_from(st.subquery())).one()
-    items = s.exec(st.order_by(Card.id.desc()).offset(offset).limit(limit)).all()
+    items = s.exec(st.order_by(Card.pos, Card.id).offset(offset).limit(limit)).all()
     return {"total": total, "items": items}
 
 
 @router.get("/search")
 def search_all(q: str, u: User = Depends(current_user), s: Session = Depends(get_session)):
     like = f"%{q.strip().lower()}%"
-    return s.exec(select(Card).where(Card.user_id == u.id, or_(
+    return s.exec(select(Card).where(Card.user_id == u.id, Card.kind == "word", or_(
         func.lower(Card.word).like(like), func.lower(Card.meaning).like(like),
         func.lower(Card.note).like(like))).limit(50)).all()
 
@@ -203,7 +297,7 @@ def review_queue(bid: int, mode: str = Query("due", pattern="^(due|all|tag|level
                  u: User = Depends(current_user), s: Session = Depends(get_session)):
     """mode=due: scheduled cards only (affects schedule). Other modes are free practice (schedule untouched)."""
     own_box(bid, u, s)
-    st = select(Card).where(Card.box_id == bid)
+    st = select(Card).where(Card.box_id == bid, Card.kind == "word")
     if mode == "due":
         st = st.where(Card.due <= date.today())
     elif mode == "tag":

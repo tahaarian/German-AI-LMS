@@ -38,6 +38,8 @@ def register(d: RegisterIn, s: Session = Depends(get_session)):
     u = User(email=email, name=d.name.strip() or email.split("@")[0], password_hash=hash_pw(d.password))
     s.add(u); s.commit(); s.refresh(u)
     touch_streak(u, s)
+    from .leitner import ensure_default_box
+    ensure_default_box(s, u)
     return {"token": make_token(u.id), "user": out(u)}
 
 

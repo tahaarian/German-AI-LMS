@@ -27,6 +27,12 @@ class Card(SQLModel, table=True):
     user_id: int = Field(index=True, foreign_key="user.id")
     word: str = Field(index=True)
     meaning: str = ""
+    kind: str = "word"      # word | header (topic divider row)
+    pos: int = 0            # order inside the box (page order)
+    article: str = ""       # der / die / das
+    pron: str = ""          # Persian transliteration
+    example: str = ""       # German example sentence
+    example_fa: str = ""    # its Persian meaning
     note: str = ""          # note imported from file / manual
     user_note: str = ""     # personal note written while reviewing
     tag: str = ""           # color tag: red/orange/yellow/green/blue/purple

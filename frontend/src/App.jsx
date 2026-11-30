@@ -51,6 +51,7 @@ function Shell() {
         <NavLink to="/practice/leitner"><span className="ic">🗃️</span><span className="grow">فلش‌کارت لایتنر</span></NavLink>
         <NavLink to="/practice/learn"><span className="ic">🎧</span><span className="grow">درس‌های صوتی</span></NavLink>
 
+        <button className="chip" style={{ margin: '0 0 8px', width: '100%' }} onClick={logout}>🚪 خروج از حساب</button>
         <div className="usercard">
           <div className="avatar">{initials}</div>
           <div className="grow">

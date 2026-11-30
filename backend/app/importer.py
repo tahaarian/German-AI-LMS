@@ -4,6 +4,10 @@ from openpyxl import load_workbook
 
 WORD_KEYS = {"word", "german", "de", "wort", "لغت", "کلمه", "front"}
 MEANING_KEYS = {"meaning", "translation", "persian", "fa", "معنی", "back"}
+EXTRA = {"type": {"type", "kind"}, "article": {"article", "artikel", "آرتیکل"},
+         "pron": {"pron", "pronunciation", "تلفظ", "تلفظ فارسی", "تلفظ فارسی"},
+         "example": {"example", "sentence", "جمله", "جمله نمونه"},
+         "example_fa": {"example_fa", "sentence_fa", "معنی جمله"}}
 NOTE_KEYS = {"note", "notes", "یادداشت", "example", "hint"}
 
 
@@ -21,10 +25,15 @@ def _rows_from_table(rows: list[list]) -> list[dict]:
         im = next((i for i, h in enumerate(head) if h in MEANING_KEYS), None)
         inn = next((i for i, h in enumerate(head) if h in NOTE_KEYS), None)
         body = rows[1:]
+        ex = {k: next((j for j, h in enumerate(head) if h in v), None) for k, v in EXTRA.items()}
     else:  # headerless: A=word, B=meaning, C=note
         iw, im, inn, body = 0, 1, 2, rows
+        ex = {k: None for k in EXTRA}
     get = lambda r, i: r[i] if i is not None and i < len(r) else ""
-    out = [{"word": get(r, iw), "meaning": get(r, im), "note": get(r, inn)} for r in body]
+    out = [{"word": get(r, iw), "meaning": get(r, im), "note": get(r, inn),
+            **{k: get(r, j) for k, j in ex.items()}} for r in body]
+    for o in out:
+        o["type"] = "header" if o["type"].lower() == "header" else "word"
     return [o for o in out if o["word"]]
 
 

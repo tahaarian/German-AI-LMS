@@ -44,8 +44,10 @@ export default function Review({ boxId, mode, tag = '', level = 0, onClose }) {
             onKeyDown={(e) => e.key === 'Enter' && setShow(true)} />
           <button className="primary" onClick={() => setShow(true)}>نمایش پاسخ</button></>}
         {show && <>
-          <div className="word" dir="ltr">{c.word} <button className="ghost" onClick={speak}>🔊</button>
+          <div className="word" dir="ltr">{c.article && !c.word.toLowerCase().startsWith(c.article) ? c.article + ' ' : ''}{c.word} <button className="ghost" onClick={speak}>🔊</button>
             {typed && <span>{correct ? ' ✅' : ' ❌'}</span>}</div>
+          {c.pron && <div className="muted">{c.pron}</div>}
+          {c.example && <div className="muted" dir="ltr">{c.example}<br />{c.example_fa}</div>}
           {c.note && <div className="muted" dir="auto">{c.note}</div>}
           <div className="row"><button className="bad" onClick={next(false)}>نمی‌دانستم ✗</button>
             <button className="good" onClick={next(true)}>می‌دانستم ✓</button></div></>}

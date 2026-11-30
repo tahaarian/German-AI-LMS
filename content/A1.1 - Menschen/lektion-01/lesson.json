@@ -1,21 +1,21 @@
 {
-  "title": "Lektion 1 - Begruessung",
-  "description": "Erste Kontakte: Grussformeln, Zahlen 1-10 und ein informeller Dialog.",
+  "title": "Lektion 1",
+  "description": "",
   "pages": [
     {
       "n": 1,
-      "title": "Begruessung",
-      "subtitle": "Hallo, Guten Tag, Guten Abend"
+      "title": "",
+      "subtitle": ""
     },
     {
       "n": 2,
-      "title": "Zahlen 1-10",
-      "subtitle": "eins bis zehn"
+      "title": "",
+      "subtitle": ""
     },
     {
       "n": 3,
-      "title": "Dialog (informell)",
-      "subtitle": "Wie geht's?"
+      "title": "",
+      "subtitle": ""
     }
   ]
 }
