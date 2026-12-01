@@ -17,6 +17,11 @@ def init_db():
     add = {"kind": "VARCHAR DEFAULT 'word'", "pos": "INTEGER DEFAULT 0", "article": "VARCHAR DEFAULT ''",
            "pron": "VARCHAR DEFAULT ''", "example": "VARCHAR DEFAULT ''", "example_fa": "VARCHAR DEFAULT ''"}
     with engine.begin() as cn:
+        ucols = {c["name"] for c in inspect(engine).get_columns("user")}
+        if "daily_new" not in ucols:
+            cn.execute(text("ALTER TABLE user ADD COLUMN daily_new INTEGER DEFAULT 20"))
+        if "introduced" not in cols:
+            cn.execute(text("ALTER TABLE card ADD COLUMN introduced DATE"))
         for k, t in add.items():
             if k not in cols:
                 cn.execute(text(f"ALTER TABLE card ADD COLUMN {k} {t}"))

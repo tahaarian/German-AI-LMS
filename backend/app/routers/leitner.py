@@ -1,4 +1,5 @@
 import json
+from sqlalchemy import case
 import random
 from pathlib import Path
 from datetime import date, timedelta, datetime, timezone
@@ -67,15 +68,28 @@ def own_card(cid: int, u: User, s: Session) -> Card:
     return c
 
 
-def box_stats(b: Box, s: Session):
+def new_allowance(u: User, bid: int, s: Session) -> int:
+    """How many NEW (never reviewed) cards may still be introduced today in this box."""
+    done = s.exec(select(func.count()).select_from(Card).where(Card.box_id == bid, Card.introduced == date.today())).one()
+    return max(0, (u.daily_new if u.daily_new is not None else 20) - done)
+
+
+def box_stats(b: Box, s: Session, u: User | None = None):
     today = date.today()
-    rows = s.exec(select(Card.level, func.count(), func.sum(Card.due <= today))
+    rows = s.exec(select(Card.level, func.count(), func.sum(case((Card.due <= today, 1), else_=0)))
                   .where(Card.box_id == b.id, Card.kind == "word").group_by(Card.level)).all()
     levels = {i: {"count": 0, "due": 0} for i in range(1, 6)}
     for lv, n, d in rows:
         levels[lv] = {"count": n, "due": int(d or 0)}
+    # per-level due (new words are capped by the daily setting below)
+    due = sum(v["due"] for v in levels.values())
+    if u is not None:
+        new_due = s.exec(select(func.count()).select_from(Card).where(Card.box_id == b.id, Card.kind == "word",
+                                                    Card.reviews == 0, Card.due <= today)).one()
+        due = due - new_due + min(new_due, new_allowance(u, b.id, s))
+    due = max(0, due)
     return {"id": b.id, "name": b.name, "total": sum(v["count"] for v in levels.values()),
-            "due": sum(v["due"] for v in levels.values()), "levels": levels}
+            "due": due, "levels": levels}
 
 
 @router.get("/boxes")
@@ -84,7 +98,7 @@ def list_boxes(u: User = Depends(current_user), s: Session = Depends(get_session
     for lv in DECKS:  # auto-provision A1/A2 boxes for any user missing them
         if DECKS[lv][0] not in have:
             make_deck_box(s, u, lv)
-    return [box_stats(b, s) for b in s.exec(select(Box).where(Box.user_id == u.id).order_by(Box.id))]
+    return [box_stats(b, s, u) for b in s.exec(select(Box).where(Box.user_id == u.id).order_by(Box.id))]
 
 
 @router.post("/boxes")
@@ -92,13 +106,13 @@ def create_box(d: BoxIn, u: User = Depends(current_user), s: Session = Depends(g
     if not d.name.strip():
         raise HTTPException(400, "نام جعبه لازم است")
     b = Box(user_id=u.id, name=d.name.strip()); s.add(b); s.commit(); s.refresh(b)
-    return box_stats(b, s)
+    return box_stats(b, s, u)
 
 
 @router.patch("/boxes/{bid}")
 def rename_box(bid: int, d: BoxIn, u: User = Depends(current_user), s: Session = Depends(get_session)):
     b = own_box(bid, u, s); b.name = d.name.strip() or b.name; s.add(b); s.commit()
-    return box_stats(b, s)
+    return box_stats(b, s, u)
 
 
 @router.delete("/boxes/{bid}")
@@ -163,7 +177,7 @@ def ensure_default_box(s, u):
 def add_deck(level: str, u: User = Depends(current_user), s: Session = Depends(get_session)):
     if level not in DECKS:
         raise HTTPException(404, "سطح نامعتبر")
-    return box_stats(make_deck_box(s, u, level), s)
+    return box_stats(make_deck_box(s, u, level), s, u)
 
 
 @router.post("/boxes/{bid}/import-a1")
@@ -306,7 +320,17 @@ def review_queue(bid: int, mode: str = Query("due", pattern="^(due|all|tag|level
         st = st.where(Card.level == level)
     elif mode == "notes":
         st = st.where(Card.user_note != "")
-    cards = s.exec(st.order_by(Card.level, Card.due, Card.id).limit(limit)).all()
+    cards = s.exec(st.order_by(Card.level, Card.due, Card.pos, Card.id).limit(limit)).all()
+    if mode == "due":  # cap brand-new words to the daily setting
+        room = new_allowance(u, bid, s)
+        keep = []
+        for c in cards:
+            if c.reviews == 0:
+                if room <= 0:
+                    continue
+                room -= 1
+            keep.append(c)
+        cards = keep
     return {"scheduled": mode == "due", "cards": cards}
 
 
@@ -322,6 +346,8 @@ def answer(cid: int, d: AnswerIn, scheduled: bool = True, u: User = Depends(curr
     today = date.today()
     if scheduled and c.due <= today:
         c.reviews += 1
+        if c.introduced is None:
+            c.introduced = today
         c.last_reviewed = datetime.now(timezone.utc)
         if d.known:
             if c.lapsed_on == today:

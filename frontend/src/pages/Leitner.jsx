@@ -13,6 +13,9 @@ export default function Leitner() {
   const [q, setQ] = useState(''); const [tag, setTag] = useState(''); const [level, setLevel] = useState(0)
   const [msg, setMsg] = useState('')
   const [review, setReview] = useState(null)
+  const [dn, setDn] = useState(20)
+  useEffect(() => { api('/auth/me').then((u) => setDn(u.daily_new ?? 20)).catch(() => {}) }, [])
+  const saveDn = () => run(async () => { await api('/auth/settings', { method: 'PUT', body: { daily_new: Number(dn) || 0 } }); setMsg('✅ تنظیمات ذخیره شد'); loadBoxes() })
   const [form, setForm] = useState({ word: '', meaning: '', note: '' })
 
   const loadBoxes = useCallback(async () => {
@@ -77,6 +80,11 @@ export default function Leitner() {
                 <b>جعبه {l}</b><span>{box.levels[l].count} لغت</span>
                 <small>هر {LV_DAYS[l]} روز · {box.levels[l].due} موعد</small>
               </button>))}
+          </div>
+          <div className="row wrap">
+            <label className="muted">لغت جدید در روز:
+              <input type="number" min="0" max="500" value={dn} onChange={(e) => setDn(e.target.value)} onBlur={saveDn} style={{ width: 70, margin: '0 6px' }} />
+            </label>
           </div>
           <div className="row wrap">
             <button className="primary" disabled={!box.due} onClick={() => setReview({ mode: 'due' })}>▶ مرور امروز ({box.due})</button>

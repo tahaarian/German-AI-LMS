@@ -75,12 +75,24 @@ def build_steps(folder: Path):
     dinfo = lambda f: {"path": rel(f), "name": f.name, "type": f.suffix.lower().lstrip(".")}
 
     groups: dict[str, dict] = {}
+    # a sub-folder (named 1, 2, 3 ...) is one whole page: every file inside belongs to it
+    for d in sorted((x for x in folder.iterdir() if x.is_dir() and not x.name.startswith(".")), key=natural):
+        n = page_no(d.name)
+        g = groups.setdefault("dir:" + d.name, {"n": n, "audio": None, "docs": [], "title": d.name})
+        for f in sorted((x for x in d.rglob("*") if x.is_file() and kind(x)), key=lambda x: natural(x.relative_to(d))):
+            if kind(f) == "audio":
+                g.setdefault("audios", []).append(f)
+                g["audio"] = g["audio"] or f
+            else:
+                g["docs"].append(f)
     for f in files:
         n = page_no(f.name)
         key = str(n) if n is not None else f.stem.lower()
         g = groups.setdefault(key, {"n": n, "audio": None, "docs": []})
-        if kind(f) == "audio" and g["audio"] is None:
-            g["audio"] = f
+        if kind(f) == "audio":
+            g.setdefault("audios", []).append(f)
+            if g["audio"] is None:
+                g["audio"] = f
         elif kind(f) == "doc":
             g["docs"].append(f)
 
@@ -88,15 +100,16 @@ def build_steps(folder: Path):
     order = lambda kv: (kv[1]["n"] if kv[1]["n"] is not None else 10 ** 9, kv[0])
     steps = []
     for _, g in sorted(groups.items(), key=order):
-        docs = sorted(g["docs"], key=natural)
+        docs = g["docs"] if g.get("title") else sorted(g["docs"], key=natural)
         info = titled.get(g["n"], {})
         audio = g["audio"]
-        base = audio.stem if audio else (docs[0].stem if docs else "")
+        base = g.get("title") or (audio.stem if audio else (docs[0].stem if docs else ""))
         steps.append({
             "n": g["n"] if g["n"] is not None else len(steps) + 1,
             "title": info.get("title") or clean_title(base),
             "subtitle": info.get("subtitle") or "",
             "audio": rel(audio) if audio else None,
+            "audios": [{"path": rel(a), "name": a.name} for a in (g.get("audios", []) if g.get("title") else sorted(g.get("audios", []), key=natural))],
             "docs": [dinfo(d) for d in docs],
             "doc": dinfo(docs[0]) if docs else None,
         })

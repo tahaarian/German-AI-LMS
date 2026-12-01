@@ -25,7 +25,7 @@ def touch_streak(u: User, s: Session):
 
 
 def out(u: User):
-    return {"id": u.id, "email": u.email, "name": u.name, "streak": u.streak}
+    return {"id": u.id, "email": u.email, "name": u.name, "streak": u.streak, "daily_new": u.daily_new or 20}
 
 
 @router.post("/register")
@@ -55,4 +55,15 @@ def login(f: OAuth2PasswordRequestForm = Depends(), s: Session = Depends(get_ses
 @router.get("/me")
 def me(u: User = Depends(current_user), s: Session = Depends(get_session)):
     touch_streak(u, s)
+    return out(u)
+
+
+class SettingsIn(BaseModel):
+    daily_new: int
+
+
+@router.put("/settings")
+def save_settings(d: SettingsIn, u: User = Depends(current_user), s: Session = Depends(get_session)):
+    u.daily_new = max(0, min(500, d.daily_new))
+    s.add(u); s.commit()
     return out(u)

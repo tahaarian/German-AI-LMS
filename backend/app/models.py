@@ -11,6 +11,7 @@ class User(SQLModel, table=True):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     streak: int = 0
     last_active: Optional[date] = None
+    daily_new: int = 20      # new Leitner words introduced per day (profile setting)
 
 
 class Box(SQLModel, table=True):
@@ -39,6 +40,7 @@ class Card(SQLModel, table=True):
     level: int = 1          # Leitner level 1..5
     due: date = Field(default_factory=date.today, index=True)
     reviews: int = 0
+    introduced: Optional[date] = None   # day the card was first reviewed
     lapses: int = 0
     last_reviewed: Optional[datetime] = None
     lapsed_on: Optional[date] = None

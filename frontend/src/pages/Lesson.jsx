@@ -3,6 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom'
 import { api, fileUrl } from '../api.js'
 import { fa } from '../utils.js'
 import Pad from '../components/Pad.jsx'
+import AddWord from '../components/AddWord.jsx'
 
 const ICON = { pdf: '📕', docx: '📘', txt: '📄', md: '📄', png: '🖼️', jpg: '🖼️', jpeg: '🖼️', webp: '🖼️', gif: '🖼️' }
 
@@ -37,6 +38,10 @@ export default function Lesson() {
   const [auto, setAuto] = useState(true)
   const [docIdx, setDocIdx] = useState(0)
   const [tab, setTab] = useState('pad')
+  const [aIdx, setAIdx] = useState(0)
+  const [addOpen, setAddOpen] = useState(false)
+  const [zoom, setZoom] = useState(false)
+  const [zl, setZl] = useState(100)
   const [t, setT] = useState({ cur: 0, dur: 0 })
   const audio = useRef()
   const drawing = useRef('')
@@ -56,8 +61,8 @@ export default function Lesson() {
     setTimeout(() => setSaved(''), 1400)
   }
   useEffect(() => { if (L && !L.error) save({ step }) }, [step])
-  useEffect(() => { if (audio.current) audio.current.playbackRate = rate }, [rate, step])
-  useEffect(() => { setDocIdx(0) }, [step])
+  useEffect(() => { document.querySelectorAll('audio').forEach((x) => (x.playbackRate = rate)) }, [rate, step])
+  useEffect(() => { setDocIdx(0); setAIdx(0) }, [step])
   useEffect(() => { setT({ cur: 0, dur: 0 }) }, [step])
 
   const steps = L?.steps || []
@@ -76,6 +81,8 @@ export default function Lesson() {
   }, [step, steps.length])
 
   const docs = s?.docs || []
+  const audios = s?.audios?.length ? s.audios : s?.audio ? [{ path: s.audio, name: s.audio }] : []
+  const curAudio = audios[aIdx]
   const pct = useMemo(() => (steps.length ? Math.round(((step + 1) / steps.length) * 100) : 0), [step, steps.length])
 
   if (!L) return <div className="card muted">در حال بارگذاری…</div>
@@ -126,58 +133,54 @@ export default function Lesson() {
                 {s.subtitle && <p className="muted" style={{ margin: '4px 0 0' }}>{s.subtitle}</p>}
               </div>
 
-              {s.audio && (
+              {audios.length > 0 && (
                 <div className="card" style={{ marginTop: 0 }}>
-                  <div className="player" style={{ margin: 0 }}>
-                    <audio
-                      key={s.audio} ref={audio} src={fileUrl(s.audio)} controls
-                      onLoadedMetadata={(e) => { audio.current.playbackRate = rate; setT({ cur: 0, dur: e.target.duration }) }}
-                      onTimeUpdate={(e) => setT((p) => ({ ...p, cur: e.target.currentTime }))}
-                      onEnded={() => { if (auto && step < steps.length - 1) go(step + 1) }}
-                    />
-                    <div className="row wrap" style={{ margin: 0 }}>
-                      <button onClick={() => (audio.current.currentTime -= 5)} title="۵ ثانیه عقب">⏪ ۵s</button>
-                      <button onClick={() => (audio.current.currentTime += 5)} title="۵ ثانیه جلو">۵s ⏩</button>
-                      <span className="pill pagenum">{clock(t.cur)} / {clock(t.dur)}</span>
-                      <div className="spacer" />
-                      <label className="pill" style={{ gap: 6 }}>
-                        سرعت
-                        <select value={rate} onChange={(e) => setRate(+e.target.value)}
-                          style={{ border: 'none', background: 'transparent', padding: 0, fontSize: 12.5 }}>
-                          {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => <option key={r} value={r}>{r}x</option>)}
-                        </select>
-                      </label>
-                      <button className={auto ? 'on' : ''} onClick={() => setAuto(!auto)} title="رفتن خودکار به صفحه بعد">
-                        {auto ? '🔁 پخش پیوسته' : '⏹ توقف در پایان'}
-                      </button>
-                    </div>
+                  <div className="row wrap" style={{ margin: '0 0 8px' }}>
+                    <b>🔊 فایل‌های صوتی ({fa(audios.length)})</b>
+                    <div className="spacer" />
+                    <label className="pill" style={{ gap: 6 }}>
+                      سرعت
+                      <select value={rate} onChange={(e) => setRate(+e.target.value)}
+                        style={{ border: 'none', background: 'transparent', padding: 0, fontSize: 12.5 }}>
+                        {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => <option key={r} value={r}>{r}x</option>)}
+                      </select>
+                    </label>
+                    <button className={auto ? 'on' : ''} onClick={() => setAuto(!auto)} title="رفتن خودکار به صفحه بعد">
+                      {auto ? '🔁 پخش پیوسته' : '⏹ توقف در پایان'}
+                    </button>
                   </div>
+                  {audios.map((a, i) => (
+                    <div key={a.path} className="player" style={{ margin: '0 0 8px' }}>
+                      <div className="muted" style={{ direction: 'ltr', fontSize: 12.5, marginBottom: 4 }}>{fa(i + 1)}. {a.name}</div>
+                      <audio
+                        src={fileUrl(a.path)} controls style={{ width: '100%' }}
+                        onLoadedMetadata={(e) => { e.target.playbackRate = rate }}
+                        onPlay={(e) => { document.querySelectorAll('audio').forEach((x) => { if (x !== e.target) x.pause() }); e.target.playbackRate = rate }}
+                        onEnded={(e) => {
+                          const all = [...document.querySelectorAll('audio')], j = all.indexOf(e.target)
+                          if (j < all.length - 1) all[j + 1].play()
+                          else if (auto && step < steps.length - 1) go(step + 1)
+                        }}
+                      />
+                    </div>
+                  ))}
                 </div>
               )}
 
-              <div className="card" style={{ marginTop: 0, padding: 0, overflow: 'hidden' }}>
-                <div className="viewer">
-                  <div className="vtop">
-                    {docs.length > 1 ? (
-                      <div className="row" style={{ margin: 0, gap: 6, flexWrap: 'wrap' }}>
-                        {docs.map((d, i) => (
-                          <button key={d.path} className={'chip' + (i === docIdx ? ' on' : '')}
-                            style={{ padding: '4px 10px', fontSize: 12.5 }} onClick={() => setDocIdx(i)}>
-                            {ICON[d.type] || '📄'} {d.name}
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="muted" style={{ direction: 'ltr' }}>{docs[0]?.name || '—'}</span>
-                    )}
-                    <div className="spacer" />
-                    {docs[docIdx] && (
-                      <a href={fileUrl(docs[docIdx].path)} target="_blank" rel="noreferrer" className="pill">↗ باز کردن</a>
-                    )}
+              {docs.length === 0 && <div className="card" style={{ marginTop: 0 }}><Doc doc={null} /></div>}
+              {docs.map((d, i) => (
+                <div key={d.path} className="card" style={{ marginTop: 0, padding: 0, overflow: 'hidden' }}>
+                  <div className="viewer">
+                    <div className="vtop">
+                      <span className="muted" style={{ direction: 'ltr' }}>{ICON[d.type] || '📄'} {fa(i + 1)}. {d.name}</span>
+                      <div className="spacer" />
+                      <button className="pill" onClick={() => { setDocIdx(i); setZl(100); setZoom(true) }}>🔍 بزرگ‌نمایی</button>
+                      <a href={fileUrl(d.path)} target="_blank" rel="noreferrer" className="pill">↗ باز کردن</a>
+                    </div>
+                    <Doc doc={d} />
                   </div>
-                  <Doc doc={docs[docIdx]} />
                 </div>
-              </div>
+              ))}
 
               <div className="row">
                 <button onClick={() => go(step - 1)} disabled={!step}>→ قبلی</button>
@@ -190,6 +193,7 @@ export default function Lesson() {
             {/* ---------- side column ---------- */}
             <div className="stickycol">
               <div className="card" style={{ marginTop: 0 }}>
+                <button className="primary" style={{ width: '100%', marginBottom: 10 }} onClick={() => setAddOpen(true)}>＋ افزودن لغت به جعبه لایتنر</button>
                 <div className="tabs">
                   <button className={tab === 'pad' ? 'on' : ''} onClick={() => setTab('pad')}>✍️ بوم</button>
                   <button className={tab === 'notes' ? 'on' : ''} onClick={() => setTab('notes')}>📝 یادداشت</button>
@@ -229,6 +233,24 @@ export default function Lesson() {
             </div>
           </div>
         </>
+      )}
+      {addOpen && <AddWord onClose={() => setAddOpen(false)} />}
+      {zoom && docs[docIdx] && (
+        <div className="zoomov">
+          <div className="zbar">
+            <b>{docs[docIdx].name}</b>
+            {docs.length > 1 && docs.map((d, i) => <button key={d.path} className={'chip' + (i === docIdx ? ' on' : '')} onClick={() => setDocIdx(i)}>{d.name}</button>)}
+            <div className="spacer" />
+            {['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(docs[docIdx].type) && <>
+              <button onClick={() => setZl(Math.max(25, zl - 25))}>−</button><span>{fa(zl)}٪</span><button onClick={() => setZl(zl + 25)}>＋</button></>}
+            <button onClick={() => setZoom(false)}>✕ بستن</button>
+          </div>
+          <div className="zbody">
+            {['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(docs[docIdx].type)
+              ? <img className="docimg" style={{ width: zl + '%' }} src={fileUrl(docs[docIdx].path)} alt="" />
+              : <Doc doc={docs[docIdx]} />}
+          </div>
+        </div>
       )}
     </div>
   )
