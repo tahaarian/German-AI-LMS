@@ -90,6 +90,34 @@ npm run dev                   # http://localhost:5173
 
 Open <http://localhost:5173>, register an account and you are in. Vite proxies `/api` to `localhost:8000`, so no CORS setup is needed.
 
+### Running in background
+
+To keep the server running after closing the terminal:
+
+**Windows (PowerShell)**:
+```powershell
+cd backend
+Start-Process powershell -ArgumentList "cd $(Get-Location); python -m uvicorn app.main:app --reload"
+# or for production (without --reload):
+Start-Process powershell -ArgumentList "cd $(Get-Location); python -m uvicorn app.main:app"
+```
+
+**macOS / Linux**:
+```bash
+cd backend
+nohup python -m uvicorn app.main:app --reload > server.log 2>&1 &
+# or with tmux (more reliable):
+tmux new-session -d -s backend -c "$PWD" "python -m uvicorn app.main:app --reload"
+# to view logs: tmux attach-session -t backend
+# to stop: tmux kill-session -t backend
+```
+
+Then run frontend in another terminal:
+```bash
+cd frontend
+npm run dev
+```
+
 ### Smoke test
 
 ```bash

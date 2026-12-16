@@ -57,3 +57,22 @@ class LessonProgress(SQLModel, table=True):
     notes: str = ""
     drawing: str = ""    # dataURL of scratchpad drawing
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class Folder(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True, foreign_key="user.id")
+    parent_id: Optional[int] = Field(index=True, foreign_key="folder.id")
+    name: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class Note(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True, foreign_key="user.id")
+    folder_id: Optional[int] = Field(index=True, foreign_key="folder.id")
+    title: str = "یادداشت جدید"
+    content: str = ""  # HTML from Tiptap
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
